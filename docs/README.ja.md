@@ -10,6 +10,10 @@
 
 ![Okusan CRT Dynamics RGB の RetroArch 表示例](preview.jpg)
 
+### `okusan-crt-heisei`（平成テレビ：90年代 RCA コンポジット＋「ビデオ」OSD）
+
+![Okusan CRT Dynamics 平成テレビの表示例](preview-heisei.jpg)
+
 ### `okusan-crt-rf`（接触甘めの RF テレビ接続）
 
 ![Okusan CRT Dynamics RF の RetroArch 表示例](preview-rf.jpg)

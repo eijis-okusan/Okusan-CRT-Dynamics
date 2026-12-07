@@ -10,6 +10,10 @@ Both **Slang** (`.slangp` / `.slang`, including native **HDR10** presets) and **
 
 ![Okusan CRT Dynamics RGB preview in RetroArch](docs/preview.jpg)
 
+### `okusan-crt-heisei` (1990s Heisei RCA Composite TV + 「ビデオ」 OSD)
+
+![Okusan CRT Dynamics Heisei TV preview](docs/preview-heisei.jpg)
+
 ### `okusan-crt-rf` (Weak-Signal NTSC RF Television)
 
 ![Okusan CRT Dynamics RF preview in RetroArch](docs/preview-rf.jpg)
