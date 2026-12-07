@@ -1,6 +1,6 @@
 # Architecture & Signal Model
 
-This document describes how **Okusan CRT Dynamics** splits temporal beam-current estimation and final CRT phosphor synthesis across its two shader passes, covering both the clean RGB pass (`okusan-crt-display`) and the NTSC RF pass (`okusan-crt-rf-display`).
+This document describes how **Okusan CRT Dynamics** splits temporal beam-current estimation and final CRT phosphor synthesis across its two shader passes, covering the clean RGB pass (`okusan-crt-display`), the 1990s Heisei RCA composite TV pass (`okusan-crt-heisei-display`), and the NTSC RF pass (`okusan-crt-rf-display`).
 
 ## Pass 0 — Beam Load Estimator (`okusan-crt-beamload`)
 
@@ -65,15 +65,29 @@ Rendered at full viewport resolution, Pass 1 reconstructs the tube face and elec
 
 ---
 
+## Pass 1C — Heisei-Era RCA Composite TV (`okusan-crt-heisei-display`)
+
+`okusan-crt-heisei` models a 1990s Japanese living-room CRT television driven via RCA baseband composite video:
+
+1. **Clean Baseband Composite Demodulation (`sampleHeiseiCompositeScanline`)**: Runs the same 6-tap full-cycle 3.58 MHz NTSC Y/I/Q orthogonal modulation and demodulation without RF antenna noise, 300-ohm cable reflection ghosts, sync flutter, or weak-RF black lift — yielding natural composite chroma bleed, dot crawl, and fine-detail cross-color controlled by `OKUSAN_COMPOSITE_BLEED`.
+2. **1990s Tube Optics**: Tighter gun convergence (`HEISEI_GUN_CONVERGENCE = vec3(-0.07, 0.0, 0.09)`), stiffer HV regulation (`HEISEI_HV_SAG_EXPANSION = 0.011`), flatter dark-tinted glass (`0.72x` curvature, `vec3(0.008, 0.011, 0.014)`), reduced halation (`applyHeiseiGlassHalation`), and cooler Japanese TV white balance (`HEISEI_WHITE_BALANCE = vec3(0.97, 0.99, 1.02)`).
+3. **Hardware-Injected Yellow-Green 「ビデオ」 OSD (`compositeHeiseiVideoOsd`)**:
+   - Decodes a crisp nearest-neighbor `44×14` angular bitmap ROM (22-bit hi/lo row words in Slang; exact IEEE-754 power-of-two float shifts in GLSL `#version 120` with zero bitwise ops or `exp2` rounding).
+   - Positioned in normalized CRT raster coordinates (`signal * 0.5 + 0.5`, spanning `x = 0.060..0.224`, `y = 0.066..0.137`) so glyph proportions remain consistent across `240p`, `224p`, `480i`, and high-resolution RetroArch cores.
+   - Blanks underlying video behind the glyphs + 1-dot outline (`mix(1.0, 0.20, blankAmt)`), injects warm chartreuse yellow-green (`vec3(0.35, 1.00, 0.006)`) modulated by the live CRT scanline profile (with `dFdy` evaluated in uniform control flow before per-pixel bounds rejection), and passes through the phosphor slot mask and HDR10 ABL stage just like a real CRT gun-driven OSD.
+
+---
+
 ## Modular Slang Includes & Native HDR10 Pipeline (`*-hdr`)
 
-Shared CRT, RF, and HDR10 functions are factored into `shaders/include/` so SDR and HDR passes share identical signal and beam math:
+Shared CRT, RF, Heisei, and HDR10 functions are factored into `shaders/include/` so SDR and HDR passes share identical signal and beam math:
 
 - `shaders/include/okusan-crt-common.inc`: 5-tap horizontal RGB beam, bezel SDF, 480i/240p scanlines, 4-tap glass halation, and viewport-scaled slot mask (with optional `hdrFactor` shadow/peak compensation).
 - `shaders/include/okusan-crt-rf.inc`: YIQ modulation/demodulation, echo reflections, 1D band-limited Gaussian + impulse RF noise, and sin-free hashes.
+- `shaders/include/okusan-crt-heisei.inc`: Clean baseband composite Y/I/Q scanline sampling, dark-tinted halation, and the `44×14` angular 「ビデオ」 OSD overlay.
 - `shaders/include/okusan-hdr10.inc`: Physical ABL peak regulation, soft knee limiter, Rec.709 / Expanded-709 -> Rec.2020 color matrices, and ST.2084 PQ encoding.
 
-### HDR10 Output (`okusan-crt-display-hdr.slang` / `okusan-crt-rf-display-hdr.slang`)
+### HDR10 Output (`okusan-crt-display-hdr.slang` / `okusan-crt-heisei-display-hdr.slang` / `okusan-crt-rf-display-hdr.slang`)
 1. **Direct HDR10 Swapchain Signaling**: Declares `#pragma format A2B10G10R10_UNORM_PACK32` so RetroArch passes the shader's ST.2084 PQ Rec.2020 output directly when **Video → HDR** is enabled.
 2. **Physical ABL Peak Boost (`okusanComputeHdrFactor` / `okusanFinalizeHdr10`)**:
    - Computes headroom `clamp(MaxNits / PaperWhiteNits, 1.0, 4.0)` and drives dark/mid scenes with high highlight headroom (`1.0 + 0.92 * hdrFactor`), while heavy Pass 0 `beamLoad` flashes droop smoothly (`1.0 + 0.16 * hdrFactor`) like a real flyback Automatic Beam Limiter.
