@@ -2,8 +2,6 @@
 // and 6-tap orthogonal subcarrier demodulation for Okusan CRT Dynamics Slang shaders.
 // Expects `shaders/include/okusan-crt-common.inc` to be included first.
 
-const float PI = 3.14159265;
-const float SUBCARRIER_RAD_PER_TEXEL = 2.09439510; // 2 * pi / 3 per source pixel (~3.58 MHz)
 const float RF_GHOST_NEAR_TAP = -5.0;
 const float RF_GHOST_FAR_TAP = -10.0;
 const float RF_GHOST_NEAR_GAIN = 0.12;
@@ -53,22 +51,13 @@ float sampleRfWaveformNoise(float x, float row, float rfSnow, float frameSeed)
     return (gauss * 0.36 + impMask * impSign * 0.52) * rfSnow;
 }
 
-vec3 rgbToYiq(vec3 c)
+// Apply horizontal sync micro-flutter and slow RF line weave to source coordinate p.
+vec2 applyRfHorizontalJitter(vec2 p, float frameSeed, float phase, float rfSnow, float rfSignal)
 {
-    return vec3(
-        dot(c, LUMA_WEIGHTS),
-        dot(c, vec3(0.596, -0.274, -0.322)),
-        dot(c, vec3(0.211, -0.523,  0.312))
-    );
-}
-
-vec3 yiqToRgb(vec3 yiq)
-{
-    return vec3(
-        yiq.x + 0.956 * yiq.y + 0.621 * yiq.z,
-        yiq.x - 0.272 * yiq.y - 0.647 * yiq.z,
-        yiq.x - 1.106 * yiq.y + 1.703 * yiq.z
-    );
+    float lineHash = hash11(floor(p.y) + mod(frameSeed, 1024.0) * 19.37);
+    p.x += (lineHash - 0.5) * RF_SYNC_FLUTTER * rfSnow
+         + 0.04 * sin(p.y * 1.2 + phase * 5.0) * rfSignal;
+    return p;
 }
 
 // Emulate NTSC RF transmission & TV demodulation across one scanline.
@@ -127,9 +116,5 @@ vec3 sampleRfScanline(sampler2D origTex, vec2 p, float row, float rfSnow, float 
 
     vec3 outVid = clamp(yiqToRgb(outYiq), vec3(1e-6), vec3(1.08));
     vec3 lin = pow(outVid, vec3(SRC_GAMMA));
-
-    vec3 convShift = GUN_CONVERGENCE * 0.5;
-    vec3 linL = sampleLinearPixel(origTex, vec2(floor(p.x - 1.0 + 0.5), row), imgSz);
-    vec3 linR = sampleLinearPixel(origTex, vec2(floor(p.x + 1.0 + 0.5), row), imgSz);
-    return mix(lin, vec3(linR.r, lin.g, linL.b) * 0.14 + lin * 0.86, abs(convShift.b));
+    return applyHorizontalConvergenceEdge(origTex, lin, p, row, imgSz, GUN_CONVERGENCE);
 }

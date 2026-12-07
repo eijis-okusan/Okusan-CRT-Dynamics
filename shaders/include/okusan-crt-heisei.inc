@@ -1,7 +1,7 @@
 // Shared Heisei-era (1990s) Japanese CRT television composite video decoding,
 // controlled glass halation, and hardware-injected yellow-green "ビデオ" OSD
 // for Okusan CRT Dynamics Slang shaders.
-// Expects `okusan-crt-common.inc` and `okusan-crt-rf.inc` to be included first.
+// Expects `shaders/include/okusan-crt-common.inc` to be included first.
 
 const float HEISEI_HV_SAG_EXPANSION = 0.011;
 const vec3 HEISEI_GUN_CONVERGENCE = vec3(-0.07, 0.0, 0.09);
@@ -59,24 +59,13 @@ vec3 sampleHeiseiCompositeScanline(sampler2D origTex,
 
     vec3 outVid = clamp(yiqToRgb(outYiq), vec3(1e-6), vec3(1.08));
     vec3 lin = pow(outVid, vec3(SRC_GAMMA));
-
-    vec3 convShift = HEISEI_GUN_CONVERGENCE * 0.5;
-    vec3 linL = sampleLinearPixel(origTex, vec2(floor(p.x - 1.0 + 0.5), row), imgSz);
-    vec3 linR = sampleLinearPixel(origTex, vec2(floor(p.x + 1.0 + 0.5), row), imgSz);
-    return mix(lin, vec3(linR.r, lin.g, linL.b) * 0.14 + lin * 0.86, abs(convShift.b));
+    return applyHorizontalConvergenceEdge(origTex, lin, p, row, imgSz, HEISEI_GUN_CONVERGENCE);
 }
 
 // Controlled 1990s dark-tinted CRT glass halation.
 vec3 applyHeiseiGlassHalation(sampler2D origTex, vec3 rgb, vec2 p, float loadExcess, vec2 imgSz)
 {
-    vec3 halo = vec3(0.0);
-    for (int i = 0; i < 4; ++i) {
-        vec2 d = i < 2 ? vec2(2.6, 0.0) : vec2(0.0, 1.65);
-        if (mod(float(i), 2.0) == 0.0) d = -d;
-        vec3 neighbor = sampleLinearPixel(origTex, floor(p + d + 0.5), imgSz);
-        halo += neighbor * neighbor;
-    }
-    return rgb * 1.12 + halo * (0.035 + 0.026 * loadExcess);
+    return applyGlassHalationCustom(origTex, rgb, p, loadExcess, imgSz, 1.12, 0.035, 0.026);
 }
 
 // 44x14 crisp angular 1990s Japanese TV OSD ROM bitmap for "ビデオ" (22-bit hi/lo words).

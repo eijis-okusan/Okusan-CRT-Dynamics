@@ -73,31 +73,15 @@ void main()
     float phase = frameSeed / 59.94;
     float fieldParity = mod(float(params.FrameCount), 2.0);
 
-    vec2 face = vTexCoord * 2.0 - 1.0;
-    vec2 warp = vec2(0.083, 0.110) * params.OKUSAN_CURVATURE;
-    vec2 curved = face * (vec2(1.0 + 0.015 * params.OKUSAN_CURVATURE) + face.yx * face.yx * warp);
-    float edgeDistance = roundedBezelDistance(curved);
+    CrtTubeGeometry geom = computeCrtTubeGeometry(vTexCoord, params.OKUSAN_CURVATURE, HV_SAG_EXPANSION, loadExcess, imgSz);
     vec3 glass = vec3(0.010, 0.014, 0.017);
-    if (edgeDistance > 0.07) {
+    if (geom.outsideBezel) {
         vec3 outerPq = okusanEncodeGlassHdr10(glass, 0.50, params.OKUSAN_HDR_PAPER_WHITE, params.OKUSAN_HDR_EXPAND_GAMUT);
         FragColor = vec4(outerPq, 1.0);
         return;
     }
 
-    float aperture = 1.0 - smoothstep(-0.012, 0.005, edgeDistance);
-    float lip = exp(-abs(edgeDistance - 0.023) * 75.0);
-
-    float hvBloom = 1.0 + HV_SAG_EXPANSION * loadExcess;
-    vec2 signal = curved / (vec2(0.94, 0.90) * hvBloom);
-    vec2 signalEdge = abs(signal);
-    float raster = (1.0 - smoothstep(1.0, 1.0 + 2.0 / imgSz.x, signalEdge.x))
-                 * (1.0 - smoothstep(1.0, 1.0 + 2.0 / imgSz.y, signalEdge.y));
-
-    vec2 p = (signal * 0.5 + 0.5) * imgSz - 0.5;
-    float lineHash = hash11(floor(p.y) + mod(frameSeed, 1024.0) * 19.37);
-    p.x += (lineHash - 0.5) * RF_SYNC_FLUTTER * params.OKUSAN_RF_SNOW
-         + 0.04 * sin(p.y * 1.2 + phase * 5.0) * params.OKUSAN_RF_SIGNAL;
-
+    vec2 p = applyRfHorizontalJitter(geom.p, frameSeed, phase, params.OKUSAN_RF_SNOW, params.OKUSAN_RF_SIGNAL);
     float y = floor(p.y);
     float fracY = fract(p.y);
 
@@ -105,29 +89,27 @@ void main()
     vec3 rowB = sampleRfScanline(Original, p, y + 1.0, params.OKUSAN_RF_SNOW, params.OKUSAN_RF_SIGNAL, frameSeed, imgSz);
     vec3 picture = mix(rowA, rowB, fracY);
     float pixelRowsPerSrc = 1.0 / max(abs(dFdy(p.y)), 0.001);
-    vec3 rgb = synthesizeScanlines(rowA, rowB, fracY, signal, fieldParity, loadExcess,
+    vec3 rgb = synthesizeScanlines(rowA, rowB, fracY, geom.signal, fieldParity, loadExcess,
                                    pixelRowsPerSrc, params.OKUSAN_INTERLACED);
 
-    vec2 q = floor(p + 0.5);
-    vec3 previous = sampleLinearPixel(OriginalHistory1, q, imgSz);
+    vec3 previous = sampleLinearPixel(OriginalHistory1, floor(p + 0.5), imgSz);
     rgb += max(previous - picture, 0.0) * P22_DECAY;
-
     rgb = applyGlassHalation(Original, rgb, p, loadExcess, imgSz);
+
     float hdrFactor = okusanComputeHdrFactor(params.OKUSAN_HDR_PAPER_WHITE, params.OKUSAN_HDR_MAX_NITS, params.OKUSAN_HDR_BOOST);
     float viewWidth = params.OutputSize.x > 1.0 ? params.OutputSize.x : params.FinalViewportSize.x;
     rgb = applyPhosphorMask(rgb, gl_FragCoord.xy, viewWidth, imgSz.x, params.OKUSAN_MASK_STRENGTH, hdrFactor);
 
-    float vignette = 1.0 - 0.24 * smoothstep(0.25, 1.85, dot(face, face));
+    float vignette = 1.0 - 0.24 * smoothstep(0.25, 1.85, dot(geom.face, geom.face));
     float agcWave = 1.0 + 0.014 * params.OKUSAN_RF_SIGNAL * sin(p.y * 0.05 + phase * 3.1);
-    float reflection = exp(-4.0 * dot(face - vec2(-0.42, -0.53), face - vec2(-0.42, -0.53)));
 
     vec3 hdr10 = okusanFinalizeHdr10(rgb * vignette * agcWave,
                                      beamLoad,
-                                     aperture,
-                                     raster,
+                                     geom.aperture,
+                                     geom.raster,
                                      glass,
-                                     reflection,
-                                     lip,
+                                     geom.reflection,
+                                     geom.lip,
                                      0.0,
                                      params.OKUSAN_HDR_PAPER_WHITE,
                                      params.OKUSAN_HDR_MAX_NITS,

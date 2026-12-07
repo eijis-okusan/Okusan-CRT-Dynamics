@@ -56,53 +56,34 @@ void main()
     float phase = mod(float(params.FrameCount), 4096.0) / 59.94;
     float fieldParity = mod(float(params.FrameCount), 2.0);
 
-    vec2 face = vTexCoord * 2.0 - 1.0;
-    vec2 warp = vec2(0.083, 0.110) * params.OKUSAN_CURVATURE;
-    vec2 curved = face * (vec2(1.0 + 0.015 * params.OKUSAN_CURVATURE) + face.yx * face.yx * warp);
-    float edgeDistance = roundedBezelDistance(curved);
+    CrtTubeGeometry geom = computeCrtTubeGeometry(vTexCoord, params.OKUSAN_CURVATURE, HV_SAG_EXPANSION, loadExcess, imgSz);
     vec3 glass = vec3(0.010, 0.014, 0.017);
-    if (edgeDistance > 0.07) {
+    if (geom.outsideBezel) {
         FragColor = vec4(glass * 0.50, 1.0);
         return;
     }
 
-    float aperture = 1.0 - smoothstep(-0.012, 0.005, edgeDistance);
-    float lip = exp(-abs(edgeDistance - 0.023) * 75.0);
-
-    // Anode HV sag slightly expands raster size during bright screen flashes.
-    float hvBloom = 1.0 + HV_SAG_EXPANSION * loadExcess;
-    vec2 signal = curved / (vec2(0.94, 0.90) * hvBloom);
-    vec2 signalEdge = abs(signal);
-    float raster = (1.0 - smoothstep(1.0, 1.0 + 2.0 / imgSz.x, signalEdge.x))
-                 * (1.0 - smoothstep(1.0, 1.0 + 2.0 / imgSz.y, signalEdge.y));
-
-    vec2 p = (signal * 0.5 + 0.5) * imgSz - 0.5;
-    float y = floor(p.y);
-    float fracY = fract(p.y);
-
-    vec3 rowA = sampleHorizontalBeam(Original, p, y, imgSz);
-    vec3 rowB = sampleHorizontalBeam(Original, p, y + 1.0, imgSz);
+    float y = floor(geom.p.y);
+    float fracY = fract(geom.p.y);
+    vec3 rowA = sampleHorizontalBeam(Original, geom.p, y, imgSz);
+    vec3 rowB = sampleHorizontalBeam(Original, geom.p, y + 1.0, imgSz);
     vec3 picture = mix(rowA, rowB, fracY);
-    float pixelRowsPerSrc = 1.0 / max(abs(dFdy(p.y)), 0.001);
-    vec3 rgb = synthesizeScanlines(rowA, rowB, fracY, signal, fieldParity, loadExcess,
+    float pixelRowsPerSrc = 1.0 / max(abs(dFdy(geom.p.y)), 0.001);
+    vec3 rgb = synthesizeScanlines(rowA, rowB, fracY, geom.signal, fieldParity, loadExcess,
                                    pixelRowsPerSrc, params.OKUSAN_INTERLACED);
 
-    // Short phosphor decay biased toward P22 green/cyan phosphors.
-    vec2 q = floor(p + 0.5);
-    vec3 previous = sampleLinearPixel(OriginalHistory1, q, imgSz);
+    vec3 previous = sampleLinearPixel(OriginalHistory1, floor(geom.p + 0.5), imgSz);
     rgb += max(previous - picture, 0.0) * P22_DECAY;
+    rgb = applyGlassHalation(Original, rgb, geom.p, loadExcess, imgSz);
 
-    rgb = applyGlassHalation(Original, rgb, p, loadExcess, imgSz);
     float viewWidth = params.OutputSize.x > 1.0 ? params.OutputSize.x : params.FinalViewportSize.x;
     rgb = applyPhosphorMask(rgb, gl_FragCoord.xy, viewWidth, imgSz.x, params.OKUSAN_MASK_STRENGTH, 0.0);
 
-    float vignette = 1.0 - 0.24 * smoothstep(0.25, 1.85, dot(face, face));
-    float hum = 1.0 + 0.003 * sin(p.y * 0.08 + phase * 2.0);
-    vec3 light = pow(max(rgb * vignette * hum, vec3(1e-6)), vec3(DISPLAY_INV_GAMMA));
-    float noise = fract(sin(dot(mod(gl_FragCoord.xy, 317.0), vec2(12.9898, 78.233)) + phase * 17.0) * 43758.5453) - 0.5;
-    light += noise * 0.008;
+    float vignette = 1.0 - 0.24 * smoothstep(0.25, 1.85, dot(geom.face, geom.face));
+    float hum = 1.0 + 0.003 * sin(geom.p.y * 0.08 + phase * 2.0);
+    float dither = computeTubeDitherNoise(gl_FragCoord.xy, phase) * 0.008;
 
-    float reflection = exp(-4.0 * dot(face - vec2(-0.42, -0.53), face - vec2(-0.42, -0.53)));
-    vec3 color = max(light, vec3(0.0)) * aperture * raster + glass * (0.74 + 0.48 * reflection + lip);
+    vec3 color = finalizeSdrCrt(rgb * vignette * hum, geom.aperture, geom.raster, glass,
+                                geom.reflection, geom.lip, dither);
     FragColor = vec4(color, 1.0);
 }

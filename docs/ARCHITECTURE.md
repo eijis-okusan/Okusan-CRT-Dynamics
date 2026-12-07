@@ -80,12 +80,36 @@ Rendered at full viewport resolution, Pass 1 reconstructs the tube face and elec
 
 ## Modular Slang Includes & Native HDR10 Pipeline (`*-hdr`)
 
-Shared CRT, RF, Heisei, and HDR10 functions are factored into `shaders/include/` so SDR and HDR passes share identical signal and beam math:
+Shared CRT, RF, Heisei, and HDR10 functions are factored into `shaders/include/` so SDR and HDR passes share identical signal, geometry, and beam math without cross-coupling RF and Heisei paths:
 
-- `shaders/include/okusan-crt-common.inc`: 5-tap horizontal RGB beam, bezel SDF, 480i/240p scanlines, 4-tap glass halation, and viewport-scaled slot mask (with optional `hdrFactor` shadow/peak compensation).
-- `shaders/include/okusan-crt-rf.inc`: YIQ modulation/demodulation, echo reflections, 1D band-limited Gaussian + impulse RF noise, and sin-free hashes.
-- `shaders/include/okusan-crt-heisei.inc`: Clean baseband composite Y/I/Q scanline sampling, dark-tinted halation, and the `44×14` angular 「ビデオ」 OSD overlay.
-- `shaders/include/okusan-hdr10.inc`: Physical ABL peak regulation, soft knee limiter, Rec.709 / Expanded-709 -> Rec.2020 color matrices, and ST.2084 PQ encoding.
+- `shaders/include/okusan-crt-common.inc`: `CrtTubeGeometry` / `computeCrtTubeGeometry` (barrel warp, bezel SDF, HV-sagged raster, glass reflection), 5-tap horizontal RGB beam, shared NTSC Y/I/Q & edge-convergence helpers, 480i/240p scanlines, configurable 4-tap glass halation (`applyGlassHalationCustom`), viewport-scaled slot mask, tube dither, and SDR finalization (`finalizeSdrCrt`).
+- `shaders/include/okusan-crt-rf.inc`: Coaxial echo reflections, sin-free 1D band-limited Gaussian + impulse RF waveform noise, horizontal sync jitter (`applyRfHorizontalJitter`), and 6-tap orthogonal RF demodulation (depends only on `okusan-crt-common.inc`).
+- `shaders/include/okusan-crt-heisei.inc`: Clean baseband composite Y/I/Q scanline sampling, dark-tinted halation, and the normalized-space `44×14` angular 「ビデオ」 OSD overlay (depends only on `okusan-crt-common.inc`).
+- `shaders/include/okusan-hdr10.inc`: Physical ABL peak regulation, soft knee limiter, Rec.709 / Expanded-709 -> Rec.2020 color matrices, and ST.2084 PQ encoding (depends only on `okusan-crt-common.inc`).
+
+### Directory Layout
+
+```text
+Okusan-CRT-Dynamics/
+├── okusan-crt-{rgb,heisei,rf}.slangp          # Slang SDR presets (Metal / Vulkan / D3D11/12)
+├── okusan-crt-{rgb,heisei,rf}-hdr.slangp      # Slang native HDR10 presets (Vulkan / D3D11/12)
+├── okusan-crt-{rgb,heisei,rf}.glslp           # GLSL #version 120 presets (OpenGL gl / glcore)
+├── shaders/
+│   ├── include/
+│   │   ├── okusan-crt-common.inc              # Shared geometry, beam, YIQ, scanlines, halation, mask
+│   │   ├── okusan-crt-rf.inc                  # VHF RF noise, ghosts, jitter, and demodulation
+│   │   ├── okusan-crt-heisei.inc              # Baseband RCA composite + 44×14 「ビデオ」 OSD
+│   │   └── okusan-hdr10.inc                   # ABL peak boost, Rec.2020 matrices, ST.2084 PQ
+│   ├── okusan-crt-beamload.{slang,glsl}       # Pass 0: 32×32 float beam-load estimator
+│   ├── okusan-crt-display{,-hdr}.slang        # Pass 1A: RGB CRT (Slang SDR / HDR10)
+│   ├── okusan-crt-rf-display{,-hdr}.slang     # Pass 1B: VHF RF CRT (Slang SDR / HDR10)
+│   ├── okusan-crt-heisei-display{,-hdr}.slang # Pass 1C: Heisei TV (Slang SDR / HDR10)
+│   └── okusan-crt-{display,rf-display,heisei-display}.glsl # Self-contained GLSL 120 Pass 1 shaders
+└── docs/
+    ├── README.ja.md                           # Japanese documentation
+    ├── ARCHITECTURE.md                        # This document
+    └── preview{,-heisei,-rf}.jpg              # Reference preview screenshots
+```
 
 ### HDR10 Output (`okusan-crt-display-hdr.slang` / `okusan-crt-heisei-display-hdr.slang` / `okusan-crt-rf-display-hdr.slang`)
 1. **Direct HDR10 Swapchain Signaling**: Declares `#pragma format A2B10G10R10_UNORM_PACK32` so RetroArch passes the shader's ST.2084 PQ Rec.2020 output directly when **Video → HDR** is enabled.

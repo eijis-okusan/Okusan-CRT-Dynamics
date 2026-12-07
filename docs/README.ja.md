@@ -90,10 +90,29 @@
 
 ---
 
-## 注意事項（初回読み込み時）
+## パイプライン構成
 
-- 初めてプリセットを読み込んだ直後（特に Mac の Metal や Vulkan で `.slangp` を使う場合）、RetroArch 側でシェーダのコンパイルとキャッシュ生成が走るため、一時的に音声へノイズ・音割れや一瞬の引っかかりが出ることがあります。
-- キャッシュ作成後（2回目以降の起動時）は落ち着いて動作します。万一継続的に音割れが出る場合は、**設定 → オーディオ → 出力 → オーディオレイテンシ (ms)** を `96〜128` 程度に増やしてみてください。
+```text
+OrigTexture (N) + PrevTexture (N-1)
+   │
+   ▼  Pass 0: shaders/okusan-crt-beamload.{glsl,slang}  (32x32 float)
+      毎フレーム 8x8 グリッドから2乗輝度を採取し、現フレーム 58% / 前フレーム 42% で平滑化
+   │
+   ▼  Pass 1: shaders/okusan-crt-{display,heisei-display,rf-display}{,-hdr}.{glsl,slang}   (viewport)
+      RGB   : ベゼルSDF + HVブルーム ─► 5タップRGBビーム ─► 480i/240p ─► P22 ─► ハレーション ─► マスク ─► [SDR | ABL+HDR10 PQ]
+      Heisei: ベゼルSDF + HVブルーム ─► ベースバンドNTSC YIQ合成 ─► 480i/240p ─► P22 ─► ハレーション ─► 「ビデオ」OSD ─► マスク ─► [SDR | ABL+HDR10 PQ]
+      RF    : ベゼルSDF + HVブルーム ─► NTSC YIQ RF雑音・復調 ─► 480i/240p ─► P22 ─► ハレーション ─► マスク ─► [SDR | ABL+HDR10 PQ]
+```
+
+詳細な数式モデルや共有インクルード構造は [ARCHITECTURE.md](ARCHITECTURE.md) を参照してください。
+
+---
+
+## 互換性と初回読み込み時の注意
+
+- GLSL バックエンドにおける 2 のべき乗パディング済みソーステクスチャ（`OrigInputSize` / `OrigTextureSize`、`InputSize` / `TextureSize`）へ正しく対応しています。
+- HiDPI / Retina ディスプレイと標準 1x ウィンドウの両方で、RGB スロット幅が粗くなりすぎないよう自動調整されます。
+- 初めてプリセットを読み込んだ直後（特に Mac の Metal や Vulkan で `.slangp` を使う場合）、RetroArch 側でシェーダのコンパイルとキャッシュ生成が走るため、一時的に音声へノイズ・音割れや一瞬の引っかかりが出ることがあります。キャッシュ作成後（2回目以降の起動時）は落ち着いて動作します。万一継続的に音割れが出る場合は、**設定 → オーディオ → 出力 → オーディオレイテンシ (ms)** を `96〜128` 程度に増やしてみてください。
 
 ---
 

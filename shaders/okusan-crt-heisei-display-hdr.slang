@@ -61,7 +61,6 @@ layout(set = 0, binding = 3) uniform sampler2D Original;
 layout(set = 0, binding = 4) uniform sampler2D OriginalHistory1;
 
 #include "include/okusan-crt-common.inc"
-#include "include/okusan-crt-rf.inc"
 #include "include/okusan-crt-heisei.inc"
 #include "include/okusan-hdr10.inc"
 
@@ -74,62 +73,46 @@ void main()
     float phase = frameSeed / 59.94;
     float fieldParity = mod(float(params.FrameCount), 2.0);
 
-    float curv = params.OKUSAN_CURVATURE * 0.72;
-    vec2 face = vTexCoord * 2.0 - 1.0;
-    vec2 warp = vec2(0.083, 0.110) * curv;
-    vec2 curved = face * (vec2(1.0 + 0.015 * curv) + face.yx * face.yx * warp);
-    float edgeDistance = roundedBezelDistance(curved);
+    CrtTubeGeometry geom = computeCrtTubeGeometry(vTexCoord, params.OKUSAN_CURVATURE * 0.72,
+                                                  HEISEI_HV_SAG_EXPANSION, loadExcess, imgSz);
     vec3 glass = vec3(0.008, 0.011, 0.014);
-    if (edgeDistance > 0.07) {
+    if (geom.outsideBezel) {
         vec3 outerPq = okusanEncodeGlassHdr10(glass, 0.50, params.OKUSAN_HDR_PAPER_WHITE, params.OKUSAN_HDR_EXPAND_GAMUT);
         FragColor = vec4(outerPq, 1.0);
         return;
     }
 
-    float aperture = 1.0 - smoothstep(-0.012, 0.005, edgeDistance);
-    float lip = exp(-abs(edgeDistance - 0.023) * 75.0);
-
-    float hvBloom = 1.0 + HEISEI_HV_SAG_EXPANSION * loadExcess;
-    vec2 signal = curved / (vec2(0.94, 0.90) * hvBloom);
-    vec2 signalEdge = abs(signal);
-    float raster = (1.0 - smoothstep(1.0, 1.0 + 2.0 / imgSz.x, signalEdge.x))
-                 * (1.0 - smoothstep(1.0, 1.0 + 2.0 / imgSz.y, signalEdge.y));
-
-    vec2 p = (signal * 0.5 + 0.5) * imgSz - 0.5;
-    float y = floor(p.y);
-    float fracY = fract(p.y);
-
-    vec3 rowA = sampleHeiseiCompositeScanline(Original, p, y, params.OKUSAN_COMPOSITE_BLEED, frameSeed, imgSz);
-    vec3 rowB = sampleHeiseiCompositeScanline(Original, p, y + 1.0, params.OKUSAN_COMPOSITE_BLEED, frameSeed, imgSz);
+    float y = floor(geom.p.y);
+    float fracY = fract(geom.p.y);
+    vec3 rowA = sampleHeiseiCompositeScanline(Original, geom.p, y, params.OKUSAN_COMPOSITE_BLEED, frameSeed, imgSz);
+    vec3 rowB = sampleHeiseiCompositeScanline(Original, geom.p, y + 1.0, params.OKUSAN_COMPOSITE_BLEED, frameSeed, imgSz);
     vec3 picture = mix(rowA, rowB, fracY);
-    float pixelRowsPerSrc = 1.0 / max(abs(dFdy(p.y)), 0.001);
-    vec3 rgb = synthesizeScanlines(rowA, rowB, fracY, signal, fieldParity, loadExcess,
+    float pixelRowsPerSrc = 1.0 / max(abs(dFdy(geom.p.y)), 0.001);
+    vec3 rgb = synthesizeScanlines(rowA, rowB, fracY, geom.signal, fieldParity, loadExcess,
                                    pixelRowsPerSrc, params.OKUSAN_INTERLACED);
 
-    vec2 q = floor(p + 0.5);
-    vec3 previous = sampleLinearPixel(OriginalHistory1, q, imgSz);
+    vec3 previous = sampleLinearPixel(OriginalHistory1, floor(geom.p + 0.5), imgSz);
     rgb += max(previous - picture, 0.0) * (P22_DECAY * 0.85);
-    rgb = applyHeiseiGlassHalation(Original, rgb, p, loadExcess, imgSz);
+    rgb = applyHeiseiGlassHalation(Original, rgb, geom.p, loadExcess, imgSz);
 
-    rgb = compositeHeiseiVideoOsd(rgb, p, signal, fieldParity, loadExcess, pixelRowsPerSrc,
+    rgb = compositeHeiseiVideoOsd(rgb, geom.p, geom.signal, fieldParity, loadExcess, pixelRowsPerSrc,
                                   params.OKUSAN_INTERLACED, params.OKUSAN_HEISEI_OSD, params.FrameCount);
 
     float hdrFactor = okusanComputeHdrFactor(params.OKUSAN_HDR_PAPER_WHITE, params.OKUSAN_HDR_MAX_NITS, params.OKUSAN_HDR_BOOST);
     float viewWidth = params.OutputSize.x > 1.0 ? params.OutputSize.x : params.FinalViewportSize.x;
     rgb = applyPhosphorMask(rgb, gl_FragCoord.xy, viewWidth, imgSz.x, params.OKUSAN_MASK_STRENGTH, hdrFactor);
 
-    float vignette = 1.0 - 0.19 * smoothstep(0.28, 1.88, dot(face, face));
-    float noise = fract(sin(dot(mod(gl_FragCoord.xy, 317.0), vec2(12.9898, 78.233)) + phase * 17.0) * 43758.5453) - 0.5;
-    float reflection = exp(-4.0 * dot(face - vec2(-0.42, -0.53), face - vec2(-0.42, -0.53)));
+    float vignette = 1.0 - 0.19 * smoothstep(0.28, 1.88, dot(geom.face, geom.face));
+    float dither = computeTubeDitherNoise(gl_FragCoord.xy, phase) * 0.005;
 
     vec3 hdr10 = okusanFinalizeHdr10(rgb * HEISEI_WHITE_BALANCE * vignette,
                                      beamLoad,
-                                     aperture,
-                                     raster,
+                                     geom.aperture,
+                                     geom.raster,
                                      glass,
-                                     reflection,
-                                     lip,
-                                     noise * 0.005,
+                                     geom.reflection,
+                                     geom.lip,
+                                     dither,
                                      params.OKUSAN_HDR_PAPER_WHITE,
                                      params.OKUSAN_HDR_MAX_NITS,
                                      params.OKUSAN_HDR_BOOST,
